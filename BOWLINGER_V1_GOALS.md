@@ -189,6 +189,8 @@ The cricket model classes are ball, bat, batsman, bowler, fielder, gloves, pads,
 - [x] Each label stores session, spike time in ms, label, confidence, impact level, the model prediction and version at that moment, reviewer, date, and whether it is illustrative. An edit inserts a new row and keeps the old one. The original model output is never overwritten.
 - [x] Labels at 50–60% confidence are kept and are excluded from training and testing. Illustrative labels are never trained or tested.
 - [x] Test: label 20 spikes, reload, all 20 are there with a percent. An edit adds a history row and the previous row remains. `tests/test_audio_ai.py`.
+- [x] `/train/audio` places the portrait video on the left and the spectrogram, waveform, and label controls on the right. The page is about 1200px wide, split about 40/60. Below 900px they stack again. Spike clicks, saving, and the scoreboard link stay as they are. Checked in a browser at 1280px on sample_01.
+- [x] `/train` places the video on the left and the marking canvas on the right, with the draw and save controls under the canvas. The canvas draws the current video frame at the clip's own aspect ratio. Below 900px they stack again. Checked in a browser at 1280px on sample_01: the frame is visible, and a drawn box and polygon save in video pixels.
 
 ## A1 – Audio stage
 - [x] Audio is its own stage: load audio, find spikes (onset plus energy, high recall), about 20 features per spike, class probabilities for HIT, EDGE, PAD, BOUNCE and NOT_A_HIT, and UNCERTAIN when the top score or the gap to second is too small. UNCERTAIN is not a training class.

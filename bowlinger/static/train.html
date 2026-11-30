@@ -7,7 +7,7 @@
   <title>BOWLINGER — box training</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="train-page">
   <header class="top">
     <p class="eyebrow">Training</p>
     <h1>Mark the frame</h1>
@@ -26,33 +26,39 @@
         <button type="submit">Open video</button>
       </form>
       <p class="form-error" id="train-error" hidden></p>
-      <video id="video" controls hidden></video>
-      <p class="hint" id="frame-line" hidden></p>
-      <canvas id="canvas" hidden></canvas>
-      <div class="draw-actions">
-        <button type="button" id="pitch-mode">Draw pitch area</button>
-        <button type="button" id="box-mode">Draw boxes</button>
-        <button type="button" id="complete-area">Complete Area</button>
-        <button type="button" id="clear-pitch">Clear and Redraw</button>
-        <button type="button" id="delete-point">Delete point</button>
-        <button type="button" id="analyse-pitch">Analysis</button>
+      <div class="train-layout" id="train-layout" hidden>
+        <div class="train-video">
+          <video id="video" controls hidden></video>
+          <p class="hint" id="frame-line" hidden></p>
+        </div>
+        <div class="train-mark">
+          <canvas id="canvas" hidden></canvas>
+          <div class="draw-actions">
+            <button type="button" id="pitch-mode">Draw pitch area</button>
+            <button type="button" id="box-mode">Draw boxes</button>
+            <button type="button" id="complete-area">Complete Area</button>
+            <button type="button" id="clear-pitch">Clear and Redraw</button>
+            <button type="button" id="delete-point">Delete point</button>
+            <button type="button" id="analyse-pitch">Analysis</button>
+          </div>
+          <label for="label">Box label</label>
+          <select id="label">
+            <option>stumps</option>
+            <option>batsman</option>
+            <option>bowler</option>
+            <option>fielder</option>
+            <option>wicketkeeper</option>
+            <option>bat</option>
+            <option>ball</option>
+          </select>
+          <div class="draw-actions">
+            <button type="button" id="mark-release">Mark release frame</button>
+            <button type="button" id="mark-contact">Mark contact frame</button>
+            <button type="button" id="save">Save annotation</button>
+          </div>
+          <p class="hint" id="saved" hidden></p>
+        </div>
       </div>
-      <label for="label">Box label</label>
-      <select id="label">
-        <option>stumps</option>
-        <option>batsman</option>
-        <option>bowler</option>
-        <option>fielder</option>
-        <option>wicketkeeper</option>
-        <option>bat</option>
-        <option>ball</option>
-      </select>
-      <div class="draw-actions">
-        <button type="button" id="mark-release">Mark release frame</button>
-        <button type="button" id="mark-contact">Mark contact frame</button>
-        <button type="button" id="save">Save annotation</button>
-      </div>
-      <p class="hint" id="saved" hidden></p>
     </section>
   </main>
   <script src="/static/pitch.js"></script>
@@ -93,17 +99,34 @@
       width = info.width || 0;
       height = info.height || 0;
       fps = info.fps || 30;
+      document.querySelector("#train-layout").hidden = false;
       video.hidden = false;
       canvas.hidden = false;
       video.src = `/api/sessions/${encodeURIComponent(sessionId)}/video`;
       boxes = [];
       events = [];
-      video.onloadeddata = () => {
+    });
+
+    function fitCanvas() {
+      if (!video.videoWidth || !video.videoHeight) return false;
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
         canvas.width = video.videoWidth;
         canvas.height = video.videoHeight;
-        paint();
-      };
+      }
+      return true;
+    }
+    function revealFrame() {
+      if (!fitCanvas()) return;
+      paint();
+    }
+    video.addEventListener("loadeddata", () => {
+      revealFrame();
+      if (typeof video.requestVideoFrameCallback === "function") {
+        video.requestVideoFrameCallback(() => paint());
+      }
     });
+    video.addEventListener("seeked", revealFrame);
+    video.addEventListener("pause", revealFrame);
 
     video.addEventListener("timeupdate", () => {
       frameLine.hidden = false;
@@ -162,7 +185,12 @@
 
     function paint() {
       const context = canvas.getContext("2d");
-      context.clearRect(0, 0, canvas.width, canvas.height);
+      if (!fitCanvas()) return;
+      if (video.readyState >= 2) {
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      } else {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+      }
       const frame = Math.round((video.currentTime || 0) * fps);
       context.strokeStyle = "#e0b15c";
       context.lineWidth = 2;

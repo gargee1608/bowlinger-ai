@@ -156,6 +156,62 @@ button:disabled { opacity: 0.6; cursor: progress; }
   background: rgba(224, 177, 92, 0.08);
 }
 
+body.audio-page .top,
+body.audio-page main,
+body.train-page .top,
+body.train-page main {
+  width: min(1200px, calc(100% - 32px));
+}
+
+.audio-layout,
+.train-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+.audio-layout[hidden],
+.train-layout[hidden] { display: none !important; }
+
+.audio-video video,
+.train-video video {
+  width: auto;
+  max-width: 100%;
+  max-height: 520px;
+  margin: 0 auto;
+  background: #08110c;
+}
+
+.train-mark {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.train-mark canvas {
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+  max-height: 520px;
+  height: auto;
+}
+
+.audio-graphs {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.audio-graphs img,
+.audio-graphs canvas { width: 100%; }
+
+@media (max-width: 899px) {
+  .audio-layout,
+  .train-layout { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 640px) {
   h1 { font-size: 40px; }
   .status-row, .meta-row { align-items: flex-start; flex-direction: column; }

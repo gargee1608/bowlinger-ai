@@ -7,7 +7,7 @@
   <title>BOWLINGER — audio training</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="audio-page">
   <header class="top">
     <p class="eyebrow">Audio training</p>
     <h1>Label the spikes</h1>
@@ -27,30 +27,36 @@
         <button type="submit">Open</button>
       </form>
       <p class="form-error" id="audio-error" hidden></p>
-      <video id="video" controls hidden></video>
-      <img id="spectrogram" alt="Spectrogram" hidden>
-      <canvas id="wave" height="140" hidden></canvas>
-      <p class="hint" id="clock" hidden></p>
-      <p class="hint" id="hover" hidden></p>
-      <div class="draw-actions" id="label-buttons" hidden>
-        <button type="button" data-label="HIT">Hit</button>
-        <button type="button" data-label="EDGE">Edge</button>
-        <button type="button" data-label="PAD">Pad</button>
-        <button type="button" data-label="BOUNCE">Bounce</button>
-        <button type="button" data-label="NOT_A_HIT">Not a hit</button>
-        <button type="button" data-label="UNSURE">Unsure</button>
+      <div class="audio-layout" id="audio-layout" hidden>
+        <div class="audio-video">
+          <video id="video" controls hidden></video>
+        </div>
+        <div class="audio-graphs">
+          <img id="spectrogram" alt="Spectrogram" hidden>
+          <canvas id="wave" height="140" hidden></canvas>
+          <p class="hint" id="clock" hidden></p>
+          <p class="hint" id="hover" hidden></p>
+          <div class="draw-actions" id="label-buttons" hidden>
+            <button type="button" data-label="HIT">Hit</button>
+            <button type="button" data-label="EDGE">Edge</button>
+            <button type="button" data-label="PAD">Pad</button>
+            <button type="button" data-label="BOUNCE">Bounce</button>
+            <button type="button" data-label="NOT_A_HIT">Not a hit</button>
+            <button type="button" data-label="UNSURE">Unsure</button>
+          </div>
+          <label for="confidence">Confidence <span id="confidence-readout">90%</span></label>
+          <input id="confidence" type="range" min="50" max="100" value="90">
+          <label for="impact">Impact level <span>optional</span></label>
+          <select id="impact">
+            <option value="">Not set</option>
+            <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+          </select>
+          <label><input id="illustrative" type="checkbox"> Illustrative only — never train or test on this</label>
+          <label><input id="fully" type="checkbox"> Clip fully labelled</label>
+          <p class="hint" id="saved" hidden></p>
+          <ul id="marks"></ul>
+        </div>
       </div>
-      <label for="confidence">Confidence <span id="confidence-readout">90%</span></label>
-      <input id="confidence" type="range" min="50" max="100" value="90">
-      <label for="impact">Impact level <span>optional</span></label>
-      <select id="impact">
-        <option value="">Not set</option>
-        <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
-      </select>
-      <label><input id="illustrative" type="checkbox"> Illustrative only — never train or test on this</label>
-      <label><input id="fully" type="checkbox"> Clip fully labelled</label>
-      <p class="hint" id="saved" hidden></p>
-      <ul id="marks"></ul>
     </section>
   </main>
   <script>
@@ -89,6 +95,7 @@
         return;
       }
       fps = (payload.result && payload.result.video && payload.result.video.fps) || 30;
+      document.querySelector("#audio-layout").hidden = false;
       video.hidden = false;
       video.src = `/api/sessions/${encodeURIComponent(sessionId)}/video`;
       spectrogram.hidden = false;

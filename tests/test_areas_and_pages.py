@@ -258,6 +258,12 @@ def test_admin_and_training_are_open_when_the_password_is_unset(settings):
             assert page.status_code == 200
             assert marker in page.content
             assert b"Password" not in page.content
+        audio = client.get("/train/audio")
+        assert b"audio-layout" in audio.content
+        assert b"/train/audio/scoreboard" in audio.content
+        train = client.get("/train")
+        assert b"train-layout" in train.content
+        assert b"Draw pitch area" in train.content
         saved = client.post(
             "/api/train/annotations",
             json={"kind": "audio", "video_ref": "open", "audio_marks": [{"time_s": 1.0, "label": "miss", "frame": 30}]},
