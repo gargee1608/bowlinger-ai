@@ -37,6 +37,32 @@ from bowlinger.train_export import export_zip
 from bowlinger.youtube import download_youtube, validate_youtube_url
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Browsers and proxies may keep HTML when the only validators are Last-Modified
+# and ETag. Training pages must not survive an image update.
+_NO_STORE = {
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Pragma": "no-cache",
+}
+
+
+class FreshStatic(StaticFiles):
+    """Page assets change with the image. Do not let a browser keep the previous CSS or script."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if path.endswith((".css", ".js", ".html", ".svg")):
+            response.headers["Cache-Control"] = _NO_STORE["Cache-Control"]
+            response.headers["Pragma"] = _NO_STORE["Pragma"]
+        return response
+
+
+def _html_file(path: Path) -> Response:
+    """Read the file for this request. No ETag, so a cache cannot answer with an older body."""
+    return Response(
+        content=path.read_bytes(),
+        media_type="text/html; charset=utf-8",
+        headers={**_NO_STORE, "X-Bowlinger-Page": path.name},
+    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -65,11 +91,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict:
+        audio = (STATIC_DIR / "audio.html").read_text(encoding="utf-8")
+        train = (STATIC_DIR / "train.html").read_text(encoding="utf-8")
         return {
             "status": "ok",
             "service": "bowlinger",
             "version": __version__,
             "worker": queue.alive(),
+            "static_dir": str(STATIC_DIR),
+            "pages_current": "Not a hit" in audio and "audio-layout" in audio and "train-layout" in train,
         }
 
     @app.get("/api/config")
@@ -474,12 +504,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(content=spectrogram_png(Path(row["video_path"])), media_type="image/png")
 
     @app.get("/")
-    def home() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    def home() -> Response:
+        return _html_file(STATIC_DIR / "index.html")
 
     @app.get("/s/{session_id}")
-    def session_page(session_id: str) -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    def session_page(session_id: str) -> Response:
+        return _html_file(STATIC_DIR / "index.html")
 
     @app.get("/admin")
     def admin_home(request: Request):
@@ -501,7 +531,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def audio_scoreboard_page(request: Request):
         return _gated_page(settings, request, "audio-scoreboard.html")
 
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.mount("/static", FreshStatic(directory=STATIC_DIR), name="static")
     return app
 
 
@@ -514,8 +544,8 @@ def _require_admin(settings: Settings, request: Request) -> None:
 
 def _gated_page(settings: Settings, request: Request, filename: str):
     if admin_configured(settings) and not cookie_matches(settings, request.cookies.get(COOKIE_NAME)):
-        return FileResponse(STATIC_DIR / "login.html")
-    return FileResponse(STATIC_DIR / filename)
+        return _html_file(STATIC_DIR / "login.html")
+    return _html_file(STATIC_DIR / filename)
 
 
 def _ready_session(settings: Settings, session_id: str) -> dict:

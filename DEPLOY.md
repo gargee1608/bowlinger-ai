@@ -60,11 +60,18 @@ Videos are in the `bowlinger-videos` volume (`/data` in the container). The data
 ## Update
 
 ```bash
-cd bowlinger-ai
+cd ~/bowlinger-ai
 git pull
 git lfs pull
-docker compose up -d --build
+docker compose down
+sudo ss -ltnp | grep 8741 || true
+docker compose up -d --build --force-recreate
+curl -4 -s http://127.0.0.1:8741/api/health
+curl -4 -s http://127.0.0.1:8741/train/audio | grep -c "Not a hit"
+curl -4 -s http://127.0.0.1:8741/train | grep -c "train-layout"
 ```
+
+`curl localhost` often uses IPv6, and Compose publishes `0.0.0.0:8741` (IPv4 only), so a localhost check can miss the container. Use `curl -4` and `http://127.0.0.1:8741`. If `ss` still shows a program on 8741 after `docker compose down`, stop that program before starting Compose again. `/api/health` reports `pages_current: true` only when this process is reading the current training pages. Those pages are sent with `Cache-Control: no-store`.
 
 Compose recreates the container with `restart: unless-stopped`. The two volumes are left in place.
 

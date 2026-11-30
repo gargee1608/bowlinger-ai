@@ -274,6 +274,26 @@ def test_admin_and_training_are_open_when_the_password_is_unset(settings):
         assert listed.json()["annotations"][0]["id"] == saved.json()["id"]
 
 
+def test_train_pages_are_the_files_on_disk_and_are_not_cached(settings):
+    with TestClient(create_app(settings)) as client:
+        audio = client.get("/train/audio")
+        train = client.get("/train")
+        health = client.get("/api/health")
+    assert audio.status_code == 200
+    assert "Not a hit" in audio.text
+    assert "Label the spikes" in audio.text
+    assert "Hit or miss" not in audio.text
+    assert "Mark hit" not in audio.text
+    assert audio.headers["x-bowlinger-page"] == "audio.html"
+    assert "no-store" in audio.headers["cache-control"]
+    assert "etag" not in audio.headers
+    assert train.status_code == 200
+    assert "train-layout" in train.text
+    assert "Mark the frame" in train.text
+    assert "no-store" in train.headers["cache-control"]
+    assert health.json()["pages_current"] is True
+
+
 def test_admin_history_and_training_export(settings, tmp_path):
     settings.admin_password = "net-pass"
     clip = tmp_path / "bowl.mp4"

@@ -35,6 +35,11 @@ if pointer(cricket):
         "Run git lfs pull, then docker compose build again."
     )
 print("weights", yolo.stat().st_size, cricket.stat().st_size)
+audio = Path("bowlinger/static/audio.html").read_text(encoding="utf-8")
+train = Path("bowlinger/static/train.html").read_text(encoding="utf-8")
+if "Not a hit" not in audio or "train-layout" not in train:
+    raise SystemExit("training pages in the image are not the current files")
+print("pages", audio.count("Not a hit"), "train-layout")
 PY
 
 ENV PYTHONPATH=/app \
