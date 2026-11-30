@@ -207,6 +207,21 @@ body.train-page main {
 .audio-graphs img,
 .audio-graphs canvas { width: 100%; }
 
+.graph-frame { position: relative; min-width: 0; }
+.graph-frame[hidden] { display: none !important; }
+.graph-frame img { display: block; width: 100%; height: auto; }
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #2ee6ff;
+  pointer-events: none;
+}
+
 .wave-legend[hidden] { display: none !important; }
 
 .wave-legend {
