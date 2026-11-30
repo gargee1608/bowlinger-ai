@@ -33,7 +33,15 @@
         </div>
         <div class="audio-graphs">
           <img id="spectrogram" alt="Spectrogram" hidden>
-          <canvas id="wave" height="140" hidden></canvas>
+          <canvas id="wave" height="120" hidden></canvas>
+          <ul class="wave-legend" id="wave-legend" hidden>
+            <li><i style="background:#8fbf7f"></i>Hit</li>
+            <li><i style="background:#e0b15c"></i>Edge</li>
+            <li><i style="background:#7eb6d9"></i>Pad</li>
+            <li><i style="background:#c58bdb"></i>Bounce</li>
+            <li><i style="background:#e07a5f"></i>Not a hit</li>
+            <li><i style="background:#b7c4b6"></i>Uncertain</li>
+          </ul>
           <p class="hint" id="clock" hidden></p>
           <p class="hint" id="hover" hidden></p>
           <div class="draw-actions" id="label-buttons" hidden>
@@ -79,7 +87,7 @@
     let selectedMs = null;
     let modelVersion = "v0";
     let editing = null;
-    const colours = { HIT: "#8fbf7f", EDGE: "#e0b15c", PAD: "#7eb6d9", BOUNCE: "#c58bdb", NOT_A_HIT: "#e07a5f", UNCERTAIN: "#b7c4b6" };
+    const colours = { HIT: "#8fbf7f", EDGE: "#e0b15c", PAD: "#7eb6d9", BOUNCE: "#c58bdb", NOT_A_HIT: "#e07a5f", UNCERTAIN: "#b7c4b6", UNSURE: "#b7c4b6" };
 
     confidence.addEventListener("input", () => { readout.textContent = `${confidence.value}%`; });
 
@@ -110,6 +118,7 @@
       modelVersion = spikePayload.model_version || "v0";
       await reloadLabels();
       wave.hidden = false;
+      document.querySelector("#wave-legend").hidden = false;
       document.querySelector("#label-buttons").hidden = false;
       wave.width = 960;
       paint();
@@ -242,6 +251,8 @@
     function paint() {
       const context = wave.getContext("2d");
       context.clearRect(0, 0, wave.width, wave.height);
+      context.lineWidth = 1.5;
+      context.lineJoin = "round";
       context.strokeStyle = "#e0b15c";
       context.beginPath();
       peaks.forEach((peak, index) => {
@@ -252,12 +263,26 @@
       });
       context.stroke();
       for (const spike of spikes) {
+        if (spike.prediction === "NOT_A_HIT") continue;
         const x = msToX(spike.time_ms);
         context.fillStyle = colours[spike.prediction] || colours.UNCERTAIN;
-        context.fillRect(x - 2, 8, 4, wave.height - 16);
+        context.beginPath();
+        context.arc(x, wave.height - 5, 2.5, 0, Math.PI * 2);
+        context.fill();
+      }
+      for (const mark of labels) {
+        const x = msToX(mark.spike_time_ms);
+        context.fillStyle = colours[mark.label] || colours.UNCERTAIN;
+        context.beginPath();
+        context.moveTo(x, 3);
+        context.lineTo(x - 5, 13);
+        context.lineTo(x + 5, 13);
+        context.closePath();
+        context.fill();
       }
       if (selectedMs !== null) {
         context.strokeStyle = "#f3efe2";
+        context.lineWidth = 1;
         context.beginPath();
         context.moveTo(msToX(selectedMs), 0);
         context.lineTo(msToX(selectedMs), wave.height);
