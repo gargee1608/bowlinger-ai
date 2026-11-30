@@ -46,6 +46,7 @@ docker compose up -d --build
 | Save history | `http://BALU-001:8741/admin/history` |
 | Box training | `http://BALU-001:8741/train` |
 | Audio training | `http://BALU-001:8741/train/audio` |
+| Audio scoreboard | `http://BALU-001:8741/train/audio/scoreboard` |
 
 `ffmpeg` is installed in the image. `yt-dlp` is installed from `requirements.txt`. A YouTube link is downloaded and analysed like an upload. The URL itself is not stored.
 
