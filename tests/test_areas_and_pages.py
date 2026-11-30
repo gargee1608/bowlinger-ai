@@ -252,7 +252,7 @@ def test_admin_and_training_are_open_when_the_password_is_unset(settings):
         for path, marker in (
             ("/admin/history", b"Save history"),
             ("/train", b"Mark the frame"),
-            ("/train/audio", b"Hit or miss"),
+            ("/train/audio", b"Not a hit"),
         ):
             page = client.get(path)
             assert page.status_code == 200

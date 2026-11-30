@@ -220,6 +220,137 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         fresh = get_session(settings.db_path, session_id)
         return public_session(fresh or row)
 
+    @app.post("/api/sessions/{session_id}/audio/rerun")
+    def rerun_audio(session_id: str) -> dict:
+        row = get_session(settings.db_path, session_id)
+        if row is None or not row.get("video_path"):
+            raise HTTPException(status_code=404, detail="Session not found")
+        set_session_status(settings.db_path, session_id, "queued", error=None)
+        set_session_progress(settings.db_path, session_id, "Scoring audio", 0)
+        queue.enqueue(session_id, kind="audio")
+        fresh = get_session(settings.db_path, session_id)
+        return public_session(fresh or row)
+
+    @app.get("/api/train/audio/labels")
+    def read_audio_labels(request: Request, session_id: str | None = None) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.store import is_fully_labelled, list_labels
+
+        return {
+            "labels": list_labels(settings, session_id),
+            "fully_labelled": is_fully_labelled(settings, session_id) if session_id else False,
+        }
+
+    @app.post("/api/train/audio/labels", status_code=201)
+    def write_audio_label(request: Request, payload: dict) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai import REVIEW_LABELS
+        from bowlinger.audioai.stage import score_file
+        from bowlinger.audioai.store import insert_label, live_version
+
+        label = str(payload.get("label") or "")
+        if label not in REVIEW_LABELS:
+            raise HTTPException(status_code=400, detail="Unknown audio label")
+        confidence = float(payload.get("confidence", 0.9))
+        if confidence < 0.5 or confidence > 1:
+            raise HTTPException(status_code=400, detail="Confidence must be from 50% to 100%")
+        session_id = str(payload.get("session_id") or "")
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id is required")
+        time_ms = int(payload["time_ms"])
+        prediction = payload.get("model_prediction")
+        probabilities = payload.get("model_probabilities") or {}
+        version = payload.get("model_version") or live_version(settings)
+        session = get_session(settings.db_path, session_id)
+        if session and session.get("video_path") and prediction is None:
+            audio = score_file(Path(session["video_path"]), settings)
+            spikes = audio.get("spikes") or []
+            if spikes:
+                nearest = min(spikes, key=lambda spike: abs(int(spike["time_ms"]) - time_ms))
+                prediction = nearest["prediction"]
+                probabilities = nearest["probabilities"]
+                version = audio["model_version"]
+        impact = payload.get("impact_level")
+        label_id = insert_label(
+            settings,
+            {
+                "session_id": session_id,
+                "time_ms": time_ms,
+                "label": label,
+                "confidence": confidence,
+                "impact_level": int(impact) if impact not in (None, "") else None,
+                "model_prediction": prediction,
+                "model_probabilities": probabilities,
+                "model_version": version,
+                "reviewer": payload.get("reviewer") or "reviewer",
+                "is_illustrative": bool(payload.get("is_illustrative")),
+                "supersedes_id": payload.get("supersedes_id"),
+            },
+        )
+        return {"id": label_id}
+
+    @app.post("/api/train/audio/fully-labelled")
+    def mark_audio_clip(request: Request, payload: dict) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.store import set_fully_labelled
+
+        session_id = str(payload.get("session_id") or "")
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id is required")
+        set_fully_labelled(settings, session_id, bool(payload.get("fully_labelled")))
+        return {"session_id": session_id, "fully_labelled": bool(payload.get("fully_labelled"))}
+
+    @app.get("/api/train/audio/spikes")
+    def read_audio_spikes(request: Request, session_id: str) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.stage import score_file
+
+        session = get_session(settings.db_path, session_id)
+        if session is None or not session.get("video_path"):
+            raise HTTPException(status_code=404, detail="Session not found")
+        return score_file(Path(session["video_path"]), settings)
+
+    @app.get("/api/train/audio/scoreboard")
+    def audio_scoreboard(request: Request) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.train import scoreboard
+
+        return scoreboard(settings)
+
+    @app.post("/api/train/audio/test-set", status_code=201)
+    def audio_test_set(request: Request, payload: dict) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.store import save_test_set
+
+        session_ids = [str(item) for item in payload.get("session_ids") or []]
+        if not session_ids:
+            raise HTTPException(status_code=400, detail="Choose at least one session")
+        version = save_test_set(settings, session_ids)
+        return {"version": version, "session_ids": sorted(set(session_ids))}
+
+    @app.post("/api/train/audio/train", status_code=202)
+    def audio_train(request: Request) -> dict:
+        _require_admin(settings, request)
+        job_id = queue.enqueue("audio-train", kind="train_audio")
+        return {"job_id": job_id, "status": "queued"}
+
+    @app.post("/api/train/audio/approve")
+    def audio_approve(request: Request, payload: dict) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.store import approve
+
+        version = str(payload.get("version") or "")
+        if not version:
+            raise HTTPException(status_code=400, detail="version is required")
+        return approve(settings, version)
+
+    @app.post("/api/train/audio/rollback")
+    def audio_rollback(request: Request) -> dict:
+        _require_admin(settings, request)
+        from bowlinger.audioai.store import rollback
+
+        return rollback(settings)
+
     @app.get("/api/sessions/{session_id}/video")
     def session_video(session_id: str) -> FileResponse:
         row = _ready_session(settings, session_id)
@@ -365,6 +496,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/train/audio")
     def audio_train_page(request: Request):
         return _gated_page(settings, request, "audio.html")
+
+    @app.get("/train/audio/scoreboard")
+    def audio_scoreboard_page(request: Request):
+        return _gated_page(settings, request, "audio-scoreboard.html")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

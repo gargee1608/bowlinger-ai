@@ -10,12 +10,13 @@
 <body>
   <header class="top">
     <p class="eyebrow">Audio training</p>
-    <h1>Hit or miss</h1>
+    <h1>Label the spikes</h1>
     <nav class="nav">
       <a href="/">Analyse</a>
       <a href="/admin/history">Save history</a>
       <a href="/train">Train boxes</a>
       <a href="/train/audio">Train audio</a>
+      <a href="/train/audio/scoreboard">Audio scoreboard</a>
     </nav>
   </header>
   <main>
@@ -28,15 +29,28 @@
       <p class="form-error" id="audio-error" hidden></p>
       <video id="video" controls hidden></video>
       <img id="spectrogram" alt="Spectrogram" hidden>
-      <canvas id="wave" height="120" hidden></canvas>
+      <canvas id="wave" height="140" hidden></canvas>
       <p class="hint" id="clock" hidden></p>
-      <div class="draw-actions">
-        <button type="button" id="mark-hit">Mark hit</button>
-        <button type="button" id="mark-miss">Mark miss</button>
-        <button type="button" id="save">Save audio marks</button>
+      <p class="hint" id="hover" hidden></p>
+      <div class="draw-actions" id="label-buttons" hidden>
+        <button type="button" data-label="HIT">Hit</button>
+        <button type="button" data-label="EDGE">Edge</button>
+        <button type="button" data-label="PAD">Pad</button>
+        <button type="button" data-label="BOUNCE">Bounce</button>
+        <button type="button" data-label="NOT_A_HIT">Not a hit</button>
+        <button type="button" data-label="UNSURE">Unsure</button>
       </div>
-      <ul id="marks"></ul>
+      <label for="confidence">Confidence <span id="confidence-readout">90%</span></label>
+      <input id="confidence" type="range" min="50" max="100" value="90">
+      <label for="impact">Impact level <span>optional</span></label>
+      <select id="impact">
+        <option value="">Not set</option>
+        <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+      </select>
+      <label><input id="illustrative" type="checkbox"> Illustrative only — never train or test on this</label>
+      <label><input id="fully" type="checkbox"> Clip fully labelled</label>
       <p class="hint" id="saved" hidden></p>
+      <ul id="marks"></ul>
     </section>
   </main>
   <script>
@@ -45,13 +59,23 @@
     const wave = document.querySelector("#wave");
     const errorEl = document.querySelector("#audio-error");
     const clock = document.querySelector("#clock");
-    const marksEl = document.querySelector("#marks");
+    const hover = document.querySelector("#hover");
     const saved = document.querySelector("#saved");
+    const marksEl = document.querySelector("#marks");
+    const confidence = document.querySelector("#confidence");
+    const readout = document.querySelector("#confidence-readout");
     let sessionId = "";
-    let marks = [];
     let peaks = [];
+    let spikes = [];
+    let labels = [];
     let duration = 0;
     let fps = 30;
+    let selectedMs = null;
+    let modelVersion = "v0";
+    let editing = null;
+    const colours = { HIT: "#8fbf7f", EDGE: "#e0b15c", PAD: "#7eb6d9", BOUNCE: "#c58bdb", NOT_A_HIT: "#e07a5f", UNCERTAIN: "#b7c4b6" };
+
+    confidence.addEventListener("input", () => { readout.textContent = `${confidence.value}%`; });
 
     document.querySelector("#open-form").addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -73,32 +97,138 @@
       const wavePayload = await waveResponse.json();
       peaks = wavePayload.peaks || [];
       duration = wavePayload.duration_s || 0;
+      const spikeResponse = await fetch(`/api/train/audio/spikes?session_id=${encodeURIComponent(sessionId)}`);
+      const spikePayload = spikeResponse.ok ? await spikeResponse.json() : {};
+      spikes = spikePayload.spikes || [];
+      modelVersion = spikePayload.model_version || "v0";
+      await reloadLabels();
       wave.hidden = false;
+      document.querySelector("#label-buttons").hidden = false;
       wave.width = 960;
       paint();
-      renderMarks();
     });
 
-    video.addEventListener("timeupdate", () => {
-      clock.hidden = false;
-      const frame = Math.round(video.currentTime * fps);
-      clock.textContent = `${video.currentTime.toFixed(3)} s · frame ${frame}`;
-      paint();
-    });
-    document.querySelector("#mark-hit").addEventListener("click", () => addMark("hit"));
-    document.querySelector("#mark-miss").addEventListener("click", () => addMark("miss"));
-
-    function addMark(label) {
-      const time = Number((video.currentTime || 0).toFixed(3));
-      marks.push({ time_s: time, label, frame: Math.round(time * fps) });
+    async function reloadLabels() {
+      const response = await fetch(`/api/train/audio/labels?session_id=${encodeURIComponent(sessionId)}`);
+      const payload = await response.json();
+      labels = payload.labels || [];
+      document.querySelector("#fully").checked = Boolean(payload.fully_labelled);
       renderMarks();
       paint();
     }
+
+    function xToMs(x) {
+      return duration <= 0 ? 0 : Math.round((x / wave.width) * duration * 1000);
+    }
+    function msToX(ms) {
+      return duration <= 0 ? 0 : (ms / 1000 / duration) * wave.width;
+    }
+
+    wave.addEventListener("mousemove", (event) => {
+      const x = event.offsetX * (wave.width / wave.getBoundingClientRect().width);
+      const spike = nearestSpike(xToMs(x), 40);
+      hover.hidden = !spike;
+      if (spike) {
+        const top = Object.entries(spike.probabilities || {}).sort((a, b) => b[1] - a[1])[0];
+        const percent = top ? Math.round(top[1] * 100) : 0;
+        hover.textContent = `${spike.prediction === "UNCERTAIN" ? "Uncertain" : title(spike.prediction)} ${percent}%`;
+      }
+    });
+    wave.addEventListener("click", async (event) => {
+      const rect = wave.getBoundingClientRect();
+      const x = (event.clientX - rect.left) * (wave.width / rect.width);
+      const timeMs = xToMs(x);
+      const spike = nearestSpike(timeMs, 40);
+      selectedMs = spike ? spike.time_ms : timeMs;
+      if (video.duration) video.currentTime = selectedMs / 1000;
+      clock.hidden = false;
+      clock.textContent = spike ? `Spike ${spike.id} at ${selectedMs} ms` : `New spike at ${selectedMs} ms`;
+      paint();
+    });
+
+    function nearestSpike(timeMs, windowMs) {
+      let best = null;
+      let bestGap = windowMs;
+      for (const spike of spikes) {
+        const gap = Math.abs(spike.time_ms - timeMs);
+        if (gap <= bestGap) {
+          best = spike;
+          bestGap = gap;
+        }
+      }
+      return best;
+    }
+    function title(name) {
+      return { HIT: "Hit", EDGE: "Edge", PAD: "Pad", BOUNCE: "Bounce", NOT_A_HIT: "Not a hit", UNCERTAIN: "Uncertain" }[name] || name;
+    }
+
+    document.querySelector("#label-buttons").addEventListener("click", async (event) => {
+      const label = event.target && event.target.dataset ? event.target.dataset.label : "";
+      if (!label || selectedMs === null) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Click a spike, or the waveform, first.";
+        return;
+      }
+      errorEl.hidden = true;
+      const spike = nearestSpike(selectedMs, 40);
+      const impact = document.querySelector("#impact").value;
+      const response = await fetch("/api/train/audio/labels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionId,
+          time_ms: selectedMs,
+          label,
+          confidence: Number(confidence.value) / 100,
+          impact_level: impact ? Number(impact) : null,
+          is_illustrative: document.querySelector("#illustrative").checked,
+          reviewer: "reviewer",
+          model_prediction: editing ? editing.model_prediction : (spike ? spike.prediction : null),
+          model_probabilities: editing ? editing.model_probabilities : (spike ? spike.probabilities : {}),
+          model_version: editing ? editing.model_version : modelVersion,
+          supersedes_id: editing ? editing.id : null,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        errorEl.hidden = false;
+        errorEl.textContent = payload.detail || "Could not save the label";
+        return;
+      }
+      saved.hidden = false;
+      saved.textContent = `Saved ${title(label)} at ${confidence.value}%`;
+      editing = null;
+      await reloadLabels();
+    });
+
+    document.querySelector("#fully").addEventListener("change", async () => {
+      await fetch("/api/train/audio/fully-labelled", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, fully_labelled: document.querySelector("#fully").checked }),
+      });
+    });
+
     function renderMarks() {
       marksEl.replaceChildren();
-      for (const mark of marks) {
+      for (const mark of labels) {
         const item = document.createElement("li");
-        item.textContent = `${mark.label} at ${mark.time_s} s (frame ${mark.frame})`;
+        const history = mark.supersedes_id ? " (edit, previous row kept)" : "";
+        item.textContent = `${title(mark.label)} ${Math.round(mark.confidence * 100)}% at ${mark.spike_time_ms} ms${history}`;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", () => {
+          editing = mark;
+          selectedMs = mark.spike_time_ms;
+          confidence.value = String(Math.round(mark.confidence * 100));
+          readout.textContent = `${confidence.value}%`;
+          if (video.duration) video.currentTime = selectedMs / 1000;
+          clock.hidden = false;
+          clock.textContent = `Editing ${title(mark.label)} at ${selectedMs} ms. Saving adds a new row.`;
+          paint();
+        });
+        item.append(edit);
         marksEl.append(item);
       }
     }
@@ -114,30 +244,19 @@
         else context.lineTo(x, y);
       });
       context.stroke();
-      if (duration > 0) {
-        const x = (video.currentTime / duration) * wave.width;
+      for (const spike of spikes) {
+        const x = msToX(spike.time_ms);
+        context.fillStyle = colours[spike.prediction] || colours.UNCERTAIN;
+        context.fillRect(x - 2, 8, 4, wave.height - 16);
+      }
+      if (selectedMs !== null) {
         context.strokeStyle = "#f3efe2";
         context.beginPath();
-        context.moveTo(x, 0);
-        context.lineTo(x, wave.height);
+        context.moveTo(msToX(selectedMs), 0);
+        context.lineTo(msToX(selectedMs), wave.height);
         context.stroke();
       }
     }
-    document.querySelector("#save").addEventListener("click", async () => {
-      const response = await fetch("/api/train/annotations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: "audio", video_ref: sessionId, fps, audio_marks: marks }),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        errorEl.hidden = false;
-        errorEl.textContent = payload.detail || "Save failed";
-        return;
-      }
-      saved.hidden = false;
-      saved.textContent = `Saved ${payload.id}`;
-    });
   </script>
 </body>
 </html>

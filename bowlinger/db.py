@@ -53,6 +53,57 @@ CREATE TABLE IF NOT EXISTS annotations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_annotations_created ON annotations (created_at);
+
+CREATE TABLE IF NOT EXISTS audio_labels (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    spike_time_ms INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    impact_level INTEGER,
+    model_prediction TEXT,
+    model_probabilities TEXT,
+    model_version TEXT,
+    reviewer TEXT,
+    created_at TEXT NOT NULL,
+    is_illustrative INTEGER NOT NULL DEFAULT 0,
+    supersedes_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_audio_labels_session ON audio_labels (session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS audio_clip_flags (
+    session_id TEXT PRIMARY KEY,
+    fully_labelled INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audio_models (
+    version TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    dataset_version TEXT,
+    card_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audio_datasets (
+    version TEXT PRIMARY KEY,
+    label_ids_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audio_test_sets (
+    version TEXT PRIMARY KEY,
+    session_ids_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audio_pointer (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version TEXT NOT NULL,
+    previous_version TEXT
+);
 """
 
 
@@ -87,24 +138,40 @@ def init_db(db_path: Path) -> None:
             conn.execute("ALTER TABLE sessions ADD COLUMN overrides_json TEXT")
         if "progress_json" not in columns:
             conn.execute("ALTER TABLE sessions ADD COLUMN progress_json TEXT")
+        job_columns = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+        if "kind" not in job_columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'analysis'")
 
 
-def create_job(db_path: Path, session_id: str) -> str:
+def create_job(db_path: Path, session_id: str, kind: str = "analysis") -> str:
     job_id = str(uuid4())
     with connect(db_path) as conn:
         conn.execute(
-            "INSERT INTO jobs (id, session_id, status, created_at) VALUES (?, ?, 'queued', ?)",
-            (job_id, session_id, utcnow()),
+            "INSERT INTO jobs (id, session_id, status, created_at, kind) VALUES (?, ?, 'queued', ?, ?)",
+            (job_id, session_id, utcnow(), kind),
         )
     return job_id
 
 
 def claim_next_job(db_path: Path) -> dict | None:
+    """Analysis jobs go first. Training runs only when that queue is empty."""
     with connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT id, session_id FROM jobs WHERE status = 'queued' ORDER BY created_at, id LIMIT 1"
+            """
+            SELECT id, session_id, kind FROM jobs
+            WHERE status = 'queued' AND COALESCE(kind, 'analysis') != 'train_audio'
+            ORDER BY created_at, id LIMIT 1
+            """
         ).fetchone()
+        if row is None:
+            row = conn.execute(
+                """
+                SELECT id, session_id, kind FROM jobs
+                WHERE status = 'queued'
+                ORDER BY created_at, id LIMIT 1
+                """
+            ).fetchone()
         if row is None:
             return None
         cur = conn.execute(
@@ -113,7 +180,7 @@ def claim_next_job(db_path: Path) -> dict | None:
         )
         if cur.rowcount != 1:
             return None
-        return {"id": row["id"], "session_id": row["session_id"]}
+        return {"id": row["id"], "session_id": row["session_id"], "kind": row["kind"] or "analysis"}
 
 
 def requeue_interrupted_jobs(db_path: Path) -> int:

@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <title>BOWLINGER — audio scoreboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <p class="eyebrow">Audio</p>
+    <h1>Scoreboard</h1>
+    <nav class="nav">
+      <a href="/train/audio">Train audio</a>
+      <a href="/train/audio/scoreboard">Audio scoreboard</a>
+    </nav>
+    <p class="lede">v0 is the onset baseline. A trained model stays a candidate until you approve it. Rollback keeps every older file.</p>
+  </header>
+  <main>
+    <section class="panel">
+      <p class="hint" id="live"></p>
+      <div class="draw-actions">
+        <button type="button" id="train">Train</button>
+        <button type="button" id="rollback">Roll back</button>
+      </div>
+      <p class="form-error" id="board-error" hidden></p>
+      <div id="rows"></div>
+      <h2>Calibration</h2>
+      <canvas id="calibration" width="640" height="220"></canvas>
+      <h2>Confusion</h2>
+      <div id="confusion"></div>
+    </section>
+    <section class="panel">
+      <h2>Dataset versions</h2>
+      <ul id="datasets"></ul>
+    </section>
+    <section class="panel">
+      <h2>Test set</h2>
+      <form id="test-form">
+        <label for="sessions">Session ids, one per line</label>
+        <textarea id="sessions" rows="4"></textarea>
+        <button type="submit">Save test set</button>
+      </form>
+      <p class="hint" id="test-note"></p>
+    </section>
+  </main>
+  <script>
+    const errorEl = document.querySelector("#board-error");
+    async function load() {
+      const response = await fetch("/api/train/audio/scoreboard");
+      const payload = await response.json();
+      document.querySelector("#live").textContent = `Live model: ${payload.live}`;
+      const test = payload.test_set;
+      document.querySelector("#test-note").textContent = test
+        ? `${test.version}: ${test.session_ids.join(", ")}`
+        : "No test set yet. The first save is Test set v1.";
+      const root = document.querySelector("#rows");
+      root.replaceChildren();
+      const table = document.createElement("table");
+      table.className = "deliveries";
+      const head = document.createElement("tr");
+      for (const name of ["Model", "Dataset", "Test set", "Macro F1", "HIT F1", "Missed", "FP/min", "Timing error", "Calibration error", "Status", ""]) {
+        const cell = document.createElement("th");
+        cell.textContent = name;
+        head.append(cell);
+      }
+      table.append(head);
+      const datasets = document.querySelector("#datasets");
+      datasets.replaceChildren();
+      for (const dataset of payload.datasets || []) {
+        const item = document.createElement("li");
+        item.textContent = `${dataset.version}: ${dataset.label_count} labels, ${dataset.content_hash.slice(0, 12)}`;
+        datasets.append(item);
+      }
+      if (!(payload.datasets || []).length) {
+        const item = document.createElement("li");
+        item.textContent = "No dataset snapshot yet.";
+        datasets.append(item);
+      }
+      let shown = null;
+      for (const model of payload.models) {
+        const scores = model.test_scores || (model.card && model.card.scores) || {};
+        const timing = scores.timing_median_ms == null ? "—" : `${Number(scores.timing_median_ms).toFixed(0)} ms`;
+        const calibration = scores.calibration && scores.calibration.ece != null ? Number(scores.calibration.ece).toFixed(3) : "—";
+        const row = document.createElement("tr");
+        const values = [
+          model.version,
+          model.dataset_version || "—",
+          scores.test_set || "—",
+          scores.macro_f1 == null ? "—" : Number(scores.macro_f1).toFixed(3),
+          scores.hit_f1 == null ? "—" : Number(scores.hit_f1).toFixed(3),
+          scores.missed == null ? "—" : String(scores.missed),
+          scores.false_positives_per_minute == null ? "—" : Number(scores.false_positives_per_minute).toFixed(2),
+          timing,
+          calibration,
+          model.status,
+        ];
+        for (const value of values) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.append(cell);
+        }
+        if (!shown && (model.status === "live" || scores.calibration)) shown = scores;
+        const action = document.createElement("td");
+        if (model.version !== "v0" && model.status !== "live") {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Approve";
+          button.addEventListener("click", async () => {
+            const approved = await fetch("/api/train/audio/approve", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ version: model.version }),
+            });
+            if (!approved.ok) {
+              errorEl.hidden = false;
+              errorEl.textContent = "Could not approve that version";
+              return;
+            }
+            load();
+          });
+          action.append(button);
+        }
+        row.append(action);
+        table.append(row);
+      }
+      root.append(table);
+      drawCalibration(shown);
+      drawConfusion(shown, payload.classes || []);
+    }
+    function drawCalibration(scores) {
+      const canvas = document.querySelector("#calibration");
+      const context = canvas.getContext("2d");
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      const bins = (scores && scores.calibration && scores.calibration.bins) || [];
+      if (!bins.length) {
+        context.fillStyle = "#b7c4b6";
+        context.fillText("No calibration bins yet.", 12, 24);
+        return;
+      }
+      const width = (canvas.width - 40) / bins.length;
+      bins.forEach((bin, index) => {
+        const height = (bin.accuracy || 0) * 160;
+        context.fillStyle = "#8fbf7f";
+        context.fillRect(24 + index * width, 180 - height, width * 0.7, height);
+        context.fillStyle = "#b7c4b6";
+        context.fillText(`${Math.round(bin.low * 100)}%`, 24 + index * width, 200);
+      });
+    }
+    function drawConfusion(scores, classes) {
+      const root = document.querySelector("#confusion");
+      root.replaceChildren();
+      const grid = scores && scores.confusion;
+      if (!grid) {
+        root.textContent = "No confusion grid yet. It appears after a model is scored.";
+        return;
+      }
+      const table = document.createElement("table");
+      table.className = "deliveries";
+      const head = document.createElement("tr");
+      head.append(document.createElement("th"));
+      for (const name of classes) {
+        const cell = document.createElement("th");
+        cell.textContent = name;
+        head.append(cell);
+      }
+      table.append(head);
+      grid.forEach((line, index) => {
+        const row = document.createElement("tr");
+        const label = document.createElement("td");
+        label.textContent = classes[index] || "";
+        row.append(label);
+        for (const value of line) {
+          const cell = document.createElement("td");
+          cell.textContent = String(value);
+          row.append(cell);
+        }
+        table.append(row);
+      });
+      root.append(table);
+    }
+    document.querySelector("#train").addEventListener("click", async () => {
+      const response = await fetch("/api/train/audio/train", { method: "POST" });
+      if (!response.ok) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Could not queue training";
+        return;
+      }
+      errorEl.hidden = true;
+      document.querySelector("#live").textContent = "Training is queued. It runs when no video analysis is waiting.";
+    });
+    document.querySelector("#rollback").addEventListener("click", async () => {
+      const response = await fetch("/api/train/audio/rollback", { method: "POST" });
+      if (!response.ok) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Could not roll back";
+        return;
+      }
+      load();
+    });
+    document.querySelector("#test-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const session_ids = document.querySelector("#sessions").value.split(/\s+/).filter(Boolean);
+      const response = await fetch("/api/train/audio/test-set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_ids }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        errorEl.hidden = false;
+        errorEl.textContent = payload.detail || "Could not save the test set";
+        return;
+      }
+      load();
+    });
+    load();
+  </script>
+</body>
+</html>

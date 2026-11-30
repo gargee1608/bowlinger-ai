@@ -167,7 +167,30 @@ function showSession(payload) {
   }
   jobError.hidden = !payload.error;
   jobError.textContent = payload.error || "";
+  const rerunAudio = document.querySelector("#rerun-audio");
+  if (rerunAudio) rerunAudio.hidden = payload.status !== "completed";
   renderResult(payload.result);
+}
+
+const rerunAudioButton = document.querySelector("#rerun-audio");
+if (rerunAudioButton) {
+  rerunAudioButton.addEventListener("click", async () => {
+    const progressLine = document.querySelector("#progress-line");
+    setStatus("running");
+    if (progressLine) {
+      progressLine.hidden = false;
+      progressLine.textContent = "Scoring audio — 0%";
+    }
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionIdEl.textContent)}/audio/rerun`, { method: "POST" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      jobError.hidden = false;
+      jobError.textContent = (payload && payload.detail) || "Could not re-run audio";
+      return;
+    }
+    showSession(payload);
+    if (payload.status === "queued" || payload.status === "running") poll(payload.session_id);
+  });
 }
 
 function setStatus(status) {

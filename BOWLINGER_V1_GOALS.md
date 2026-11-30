@@ -3,8 +3,8 @@
 > **Single source of truth** for V1 scope and progress.
 > Status legend: `[ ]` Not started · `[/]` In progress · `[x]` Completed (only after successful testing)
 
-**Last updated:** 2026-11-27
-**Current stage:** YouTube input, a fixed stump box, pitch and role rules, training pages, and the admin history page are in the app. The phone clips still do not show a reliable ball track, so a release is not accepted unless the path moves toward the stumps or the user marks it.
+**Last updated:** 2026-11-30
+**Current stage:** Audio is its own stage (A0–A4), scored separately from the video verdict. v0, the onset baseline, is the live audio model. There are no real spike labels yet. The phone clips still do not show a reliable ball track.
 **Next goal to work on:** G2. The ball in `Sample/sample_01.mp4` and `sample_02.mp4` is still too small for a trusted trajectory.
 
 ---
@@ -183,6 +183,36 @@ The cricket model classes are ball, bat, batsman, bowler, fielder, gloves, pads,
 - [x] The password is documented in `DEPLOY.md`. An empty password leaves the pages open.
 - [x] Test: a wrong password is rejected; the history row links to `/s/<id>`.
 
+## A0 – Audio labels
+- [x] `/train/audio` marks every spike on the waveform, coloured by the model guess, and a click seeks the video there.
+- [x] Buttons: Hit, Edge, Pad, Bounce, Not a hit, Unsure. Confidence slider 50–100% (default 90%). Impact level 1–5 is optional. A click on empty waveform adds a missed spike. A clip can be marked fully labelled.
+- [x] Each label stores session, spike time in ms, label, confidence, impact level, the model prediction and version at that moment, reviewer, date, and whether it is illustrative. An edit inserts a new row and keeps the old one. The original model output is never overwritten.
+- [x] Labels at 50–60% confidence are kept and are excluded from training and testing. Illustrative labels are never trained or tested.
+- [x] Test: label 20 spikes, reload, all 20 are there with a percent. An edit adds a history row and the previous row remains. `tests/test_audio_ai.py`.
+
+## A1 – Audio stage
+- [x] Audio is its own stage: load audio, find spikes (onset plus energy, high recall), about 20 features per spike, class probabilities for HIT, EDGE, PAD, BOUNCE and NOT_A_HIT, and UNCERTAIN when the top score or the gap to second is too small. UNCERTAIN is not a training class.
+- [x] `audio_result` is stored beside the video result, with the model version and the time taken. v0 is the onset baseline in `pipeline/audio.py`.
+- [x] Re-run audio scores only the audio. The video result stays identical. An audio failure does not fail the session.
+- [x] Test: re-run leaves the video JSON identical. A forced audio error leaves the session completed. `tests/test_audio_ai.py`.
+
+## A2 – Measurement
+- [x] A model spike matches a human label within ±50 ms, one-to-one, nearest first.
+- [x] Metrics: precision, recall and F1 per class, macro F1, missed events, false positives per minute on fully labelled clips only, timing error median and p90, calibration bins and ECE, Brier score against the soft label, impact level exact and within one.
+- [x] The held-out test set is whole sessions chosen on the scoreboard. Replacing it creates the next version. `/train/audio/scoreboard` lists one row per model version.
+- [x] Test: a hand-made known-answer case returns the expected precision, recall and timing error. v0 is the baseline row. `tests/test_audio_ai.py`.
+
+## A3 – Training
+- [x] A dataset version is the eligible label ids plus a hash. Eligible means not illustrative, confidence above 60%, and not in the test set. Train and validation are split by whole session.
+- [x] Soft labels become weighted samples for scikit-learn logistic regression. The same dataset produces the same scores. Models are stored under the data directory as `v{n}` plus a JSON card. Training runs in the worker only when the analysis queue is empty.
+- [x] Test: two trains on the same labels match. Illustrative labels and test-set labels are absent from the snapshot. `tests/test_audio_ai.py`.
+
+## A4 – Approve and roll back
+- [x] Approve points the live model at a version. Roll back points it at the previous one. Old files stay. A past `audio_result` keeps the version that wrote it.
+- [x] Test: after approve, a new score uses v1; after rollback it uses v0 again; an older result still names its own version. The fixture model is not left live. `tests/test_audio_ai.py`.
+
+A5 (deployment upgrades beyond this) is not in this batch.
+
 ---
 
 ## Completed Features
@@ -219,7 +249,7 @@ Both files are portrait phone video of a practice net, with audio. They are not 
 - Synthetic clips use flat colours, a frontal zoom, and a ball drawn larger than a real cricket ball. They prove the pipeline logic. They do not prove nets or match accuracy.
 - The stump lock keeps one box from the first five frames. On sample_01 that is the near yellow and blue sticks, low in the portrait frame. The far wicket is not a second locked box. The expanded area is that box grown by half its size on every side. Movement inside it is a sample of frame-difference times, not a tracked person.
 - A YouTube analysis was tested with a stand-in file. yt-dlp is installed, and a live YouTube download was not run here.
-- The training pages save boxes and hit/miss marks. They do not train a new `.pt`.
+- The box-training page saves boxes. It does not train a new `.pt`. Audio training stores labels and, when there are enough real labels, a scikit-learn model under the data directory. There are no real spike labels yet. The audio tests use synthetic fixtures only. v0 stays the live model. The classifier does not predict impact level 1–5; that number is stored on a label and scored when both sides have it.
 - The pitch polygon was tested as geometry and through the session API. Placing, dragging, and deleting points was not clicked in a browser.
 - `models/cricket.pt` is a YOLO11n fine-tune (8 epochs, imgsz 960, CPU) of Roboflow Universe jignesh-workspace/cricket-object-detection-qnjwo v2, CC BY 4.0. Validation: mAP50 0.688, mAP50-95 0.496. Per class mAP50: ball 0.725, bat 0.636, batsman 0.825, bowler 0.877, stumps 0.617, stump-bails 0.000. The images are not in git. The phone clips are a different look from that set, so the ball and the far bat are still mostly missed.
 - Practice stumps in `sample_01` are yellow and blue. White-only detection counted floodlit specks, so a wicket now has to be two or three uprights seen for most of the clip. Wooden stumps on `sample_02` still fail.

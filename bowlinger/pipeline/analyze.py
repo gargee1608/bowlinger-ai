@@ -102,7 +102,45 @@ def analyze_video(path: Path, settings: Settings, progress=None) -> dict:
     return analyze_classic(path, settings, info, audio, progress)
 
 
+def _audio_result(settings: Settings, path: Path) -> dict:
+    from bowlinger.audioai.stage import score_file
+
+    try:
+        return score_file(path, settings)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "model_version": "v0", "spikes": [], "seconds": 0.0}
+
+
+def process_audio_rerun(settings: Settings, job: dict) -> None:
+    """Score audio again. Every video field already stored is copied through unchanged."""
+    session = get_session(settings.db_path, job["session_id"])
+    if session is None:
+        raise RuntimeError(f"session {job['session_id']} not found")
+    set_session_status(settings.db_path, session["id"], "running", error=None)
+    set_session_progress(settings.db_path, session["id"], "Scoring audio", 10)
+    stored = json.loads(session["result_json"]) if session.get("result_json") else {}
+    video = {key: value for key, value in stored.items() if key != "audio_result"}
+    video["audio_result"] = _audio_result(settings, Path(session["video_path"]))
+    set_session_progress(settings.db_path, session["id"], None, None)
+    set_session_status(
+        settings.db_path,
+        session["id"],
+        "completed",
+        error=None,
+        result_json=json.dumps(video),
+    )
+
+
 def process_job(settings: Settings, job: dict) -> None:
+    kind = job.get("kind") or "analysis"
+    if kind == "train_audio":
+        from bowlinger.audioai.train import run_training_job
+
+        run_training_job(settings)
+        return
+    if kind == "audio":
+        process_audio_rerun(settings, job)
+        return
     session = get_session(settings.db_path, job["session_id"])
     if session is None:
         raise RuntimeError(f"session {job['session_id']} not found")
@@ -122,6 +160,8 @@ def process_job(settings: Settings, job: dict) -> None:
         result = analyze_video(Path(session["video_path"]), settings, report)
         if session.get("overrides_json"):
             result = apply_marks(result, json.loads(session["overrides_json"]))
+        report("Scoring audio", 97)
+        result["audio_result"] = _audio_result(settings, Path(session["video_path"]))
     except Exception as exc:
         set_session_status(settings.db_path, session["id"], "failed", error=str(exc))
         raise

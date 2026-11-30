@@ -69,10 +69,10 @@ class JobQueue:
             thread.join(timeout=5)
             self._thread = None
 
-    def enqueue(self, session_id: str) -> str:
+    def enqueue(self, session_id: str, kind: str = "analysis") -> str:
         if not self.sync and not self.alive():
             self.start()
-        job_id = create_job(self.db_path, session_id)
+        job_id = create_job(self.db_path, session_id, kind)
         if self.sync:
             while self.run_once():
                 pass
