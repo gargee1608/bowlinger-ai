@@ -13,7 +13,14 @@ from bowlinger import __version__
 from bowlinger.config import Settings
 from bowlinger.db import get_session, set_session_progress, set_session_status
 from bowlinger.media import probe
-from bowlinger.pipeline.areas import apply_marks, attach_delivery_rules, box_from_center, empty_geometry, lock_stump_box
+from bowlinger.pipeline.areas import (
+    apply_marks,
+    attach_delivery_rules,
+    box_from_center,
+    clip_result_to_box,
+    empty_geometry,
+    lock_stump_box,
+)
 from bowlinger.pipeline.audio import inspect_audio
 from bowlinger.pipeline.deliveries import build_deliveries
 from bowlinger.pipeline.detect import scan_video
@@ -24,10 +31,10 @@ from bowlinger.pipeline.registry import register_analyzer
 
 
 @register_analyzer("classic")
-def analyze_classic(path: Path, settings: Settings, info: dict, audio: dict, progress=None) -> dict:
+def analyze_classic(path: Path, settings: Settings, info: dict, audio: dict, progress=None, roi=None) -> dict:
     if progress:
         progress("Analysing the clip", 20)
-    scan = scan_video(path)
+    scan = scan_video(path, roi)
     deliveries, scale = build_deliveries(scan, audio, info["fps"] or 1.0, settings)
     preanalysis = summarise(scan, audio)
     tracked_colors = [row["ball_color"] for row in deliveries if row.get("ball_color") in {"red", "white"}]
@@ -88,18 +95,18 @@ def _use_footage(path: Path, settings: Settings) -> bool:
     return footage_texture(path) >= 300
 
 
-def analyze_video(path: Path, settings: Settings, progress=None) -> dict:
+def analyze_video(path: Path, settings: Settings, progress=None, roi=None) -> dict:
     info = probe(path)
     audio = inspect_audio(path)
     if _use_footage(path, settings):
         try:
-            return analyze_footage(path, settings, info, audio, progress)
+            return analyze_footage(path, settings, info, audio, progress, roi)
         except FileNotFoundError:
             if settings.detector == "yolo":
                 raise
             # The configured weights are not on disk. Classic CV is the fallback.
-            return analyze_classic(path, settings, info, audio, progress)
-    return analyze_classic(path, settings, info, audio, progress)
+            return analyze_classic(path, settings, info, audio, progress, roi)
+    return analyze_classic(path, settings, info, audio, progress, roi)
 
 
 def _audio_result(settings: Settings, path: Path) -> dict:
@@ -157,9 +164,13 @@ def process_job(settings: Settings, job: dict) -> None:
 
     try:
         report("Starting", 0)
-        result = analyze_video(Path(session["video_path"]), settings, report)
-        if session.get("overrides_json"):
-            result = apply_marks(result, json.loads(session["overrides_json"]))
+        overrides = json.loads(session["overrides_json"]) if session.get("overrides_json") else {}
+        roi = overrides.get("detection_box")
+        result = analyze_video(Path(session["video_path"]), settings, report, roi)
+        if overrides:
+            result = apply_marks(result, overrides)
+        if roi:
+            result = clip_result_to_box(result, roi)
         report("Scoring audio", 97)
         result["audio_result"] = _audio_result(settings, Path(session["video_path"]))
     except Exception as exc:

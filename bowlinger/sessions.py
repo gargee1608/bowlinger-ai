@@ -31,6 +31,7 @@ def resolve_user_key(user_key: str | None) -> str:
 
 def public_session(row: dict) -> dict:
     result = json.loads(row["result_json"]) if row.get("result_json") else None
+    overrides = json.loads(row["overrides_json"]) if row.get("overrides_json") else {}
     return {
         "session_id": row["id"],
         "user_key": row["user_id"],
@@ -43,6 +44,7 @@ def public_session(row: dict) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "progress": json.loads(row["progress_json"]) if row.get("progress_json") else None,
+        "detection_box": overrides.get("detection_box"),
         "result": result,
     }
 

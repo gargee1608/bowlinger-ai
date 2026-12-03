@@ -3,8 +3,8 @@
 > **Single source of truth** for V1 scope and progress.
 > Status legend: `[ ]` Not started · `[/]` In progress · `[x]` Completed (only after successful testing)
 
-**Last updated:** 2026-11-30
-**Current stage:** Audio is its own stage (A0–A4), scored separately from the video verdict. v0, the onset baseline, is the live audio model. There are no real spike labels yet. The phone clips still do not show a reliable ball track.
+**Last updated:** 2026-12-03
+**Current stage:** Analysis starts from one detection box on the preview. Stump and pitch drawing is no longer a step on the session page. Audio training is unchanged. The phone clips still do not show a reliable ball track.
 **Next goal to work on:** G2. The ball in `Sample/sample_01.mp4` and `sample_02.mp4` is still too small for a trusted trajectory.
 
 ---
@@ -182,6 +182,11 @@ The cricket model classes are ball, bat, batsman, bowler, fielder, gloves, pads,
 - [x] `/admin`, `/admin/history`, `/train`, and `/train/audio` ask for `BOWLINGER_ADMIN_PASSWORD` when it is set. When it is unset or empty, those pages and their APIs are open.
 - [x] The password is documented in `DEPLOY.md`. An empty password leaves the pages open.
 - [x] Test: a wrong password is rejected; the history row links to `/s/<id>`.
+
+## Detection box
+- [x] Upload or a YouTube link opens a preview. The user draws one rectangle, or leaves it empty for the whole frame, then presses Start Analysis. Checked in the browser on sample_01.
+- [x] The box can be dragged and resized, Clear removes it, and the coordinates are the original video pixels. A corner box on a synthetic clip removes the deliveries; the same clip with no box still finds them. `tests/test_areas_and_pages.py`.
+- [x] Older stump and pitch marks still save through the existing endpoints, and a finished session still shows them. The session page no longer asks the user to draw stumps or a pitch.
 
 ## A0 – Audio labels
 - [x] `/train/audio` marks every spike on the waveform, coloured by the model guess, and a click seeks the video there.

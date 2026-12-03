@@ -128,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def create_session(
         video: UploadFile = File(...),
         user_key: str | None = Form(None),
+        preview: str = Form("0"),
     ) -> dict:
         data = await video.read()
         try:
@@ -142,7 +143,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        queue.enqueue(row["id"])
+        if _form_flag(preview):
+            set_session_status(settings.db_path, row["id"], "preview")
+        else:
+            queue.enqueue(row["id"])
         fresh = get_session(settings.db_path, row["id"])
         return public_session(fresh or row)
 
@@ -187,7 +191,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.post("/api/sessions/youtube", status_code=201)
-    def create_youtube_session(url: str = Form(...), user_key: str | None = Form(None)) -> dict:
+    def create_youtube_session(url: str = Form(...), user_key: str | None = Form(None), preview: str = Form("0")) -> dict:
         try:
             validate_youtube_url(url)
         except ValueError as exc:
@@ -212,7 +216,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        queue.enqueue(row["id"])
+        if _form_flag(preview):
+            set_session_status(settings.db_path, row["id"], "preview")
+        else:
+            queue.enqueue(row["id"])
         fresh = get_session(settings.db_path, row["id"])
         return public_session(fresh or row)
 
@@ -535,6 +542,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+def _form_flag(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _require_admin(settings: Settings, request: Request) -> None:
     if not admin_configured(settings):
         return
@@ -563,6 +574,8 @@ def _marks_from_payload(payload: dict) -> dict:
         "pitch_polygon": polygon,
         "release_frame": _optional_int(payload.get("release_frame")),
         "contact_frame": _optional_int(payload.get("contact_frame")),
+        "detection_box": _box(payload["detection_box"]) if "detection_box" in payload else None,
+        "detection_box_set": "detection_box" in payload,
     }
 
 
@@ -580,6 +593,11 @@ def _merged_overrides(existing: str | None, marks: dict) -> str:
         current["release_frame"] = marks["release_frame"]
     if marks.get("contact_frame") is not None:
         current["contact_frame"] = marks["contact_frame"]
+    if marks.get("detection_box_set"):
+        if marks.get("detection_box"):
+            current["detection_box"] = marks["detection_box"]
+        else:
+            current.pop("detection_box", None)
     return json.dumps(current)
 
 

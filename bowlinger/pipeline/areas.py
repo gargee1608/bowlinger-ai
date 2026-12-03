@@ -44,6 +44,59 @@ def point_in_box(x: float, y: float, box: list[float] | None) -> bool:
     return x1 <= x <= x2 and y1 <= y <= y2
 
 
+def ordered_box(box: list[float]) -> list[float]:
+    x1, y1, x2, y2 = (float(value) for value in box)
+    return [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
+
+
+def center_in_roi(x: float, y: float, roi: list[float] | None) -> bool:
+    """True when a point is inside the detection box. No box means the full frame."""
+    if roi is None:
+        return True
+    return point_in_box(float(x), float(y), ordered_box(roi))
+
+
+def clip_result_to_box(result: dict, box: list[float] | None) -> dict:
+    """Keep only tracked points inside the detection box and record the box on the result.
+
+    A missing box is the full frame, so the result is unchanged apart from a null marker.
+    Stump confirmation is not required once a box was supplied.
+    """
+    geometry = result.setdefault("geometry", {})
+    if not box:
+        geometry["detection_box"] = None
+        return result
+    roi = [round(value, 2) for value in ordered_box(box)]
+    geometry["detection_box"] = roi
+    stumps = dict(geometry.get("stumps") or {})
+    stumps["manual_required"] = False
+    geometry["stumps"] = stumps
+
+    def inside(point: dict) -> bool:
+        if "x" in point and "y" in point:
+            return center_in_roi(point["x"], point["y"], roi)
+        raw = point.get("box")
+        if raw and len(raw) == 4:
+            return center_in_roi((raw[0] + raw[2]) / 2, (raw[1] + raw[3]) / 2, roi)
+        return True
+
+    kept = []
+    for delivery in result.get("deliveries") or []:
+        points = delivery.get("ball_points")
+        if points:
+            remaining = [point for point in points if inside(point)]
+            if not remaining:
+                continue
+            delivery = dict(delivery)
+            delivery["ball_points"] = remaining
+            delivery["track_point_count"] = len(remaining)
+        kept.append(delivery)
+    for index, delivery in enumerate(kept, start=1):
+        delivery["index"] = index
+    result["deliveries"] = kept
+    return result
+
+
 def box_to_polygon(box: list[float]) -> list[list[float]]:
     """A rectangle is a four-point polygon, clockwise from the top left."""
     x1, y1, x2, y2 = box

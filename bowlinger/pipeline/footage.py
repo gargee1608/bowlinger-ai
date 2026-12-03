@@ -22,6 +22,7 @@ from bowlinger.media import load_audio
 from bowlinger.pipeline.areas import (
     attach_delivery_rules,
     batsman_confirmed_before,
+    center_in_roi,
     classify_roles,
     lock_stump_box,
     movement_summary,
@@ -48,8 +49,11 @@ def footage_texture(path: Path) -> float:
     return 0.0
 
 
-def _boxes(detections) -> list[tuple[float, float, float, float]]:
-    return [item.box for item in detections]
+def _boxes(detections, roi=None) -> list[tuple[float, float, float, float]]:
+    boxes = [item.box for item in detections]
+    if roi is None:
+        return boxes
+    return [box for box in boxes if center_in_roi((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, roi)]
 
 
 def _is_striker(box, width: int, height: int) -> bool:
@@ -64,7 +68,7 @@ def _is_bowler(box, height: int) -> bool:
     return (y2 - y1) > 130 and y2 > 0.70 * height
 
 
-def _motion_series(path: Path, settings: Settings, progress=None):
+def _motion_series(path: Path, settings: Settings, progress=None, roi=None):
     detector = YoloDetector.for_settings(settings)
     capture = cv2.VideoCapture(str(path))
     fps = float(capture.get(cv2.CAP_PROP_FPS) or 30)
@@ -103,14 +107,14 @@ def _motion_series(path: Path, settings: Settings, progress=None):
             grouped = detector.detect(frame)
             # Even a dedicated batsman class can also fire on the bowler. Keep the
             # small figure at the far crease, and the large figure at the near end.
-            people = _boxes(grouped.get("person", []))
-            striker_pool = _boxes(grouped.get("batsman", [])) + people
-            bowler_pool = _boxes(grouped.get("bowler", [])) + people
+            people = _boxes(grouped.get("person", []), roi)
+            striker_pool = _boxes(grouped.get("batsman", []), roi) + people
+            bowler_pool = _boxes(grouped.get("bowler", []), roi) + people
             strikers = [box for box in striker_pool if _is_striker(box, width, height)]
             bowlers = [box for box in bowler_pool if _is_bowler(box, height)]
             boxes_at[index] = {"striker": strikers, "bowler": bowlers}
             for role in ("ball", "bat", "stumps"):
-                for box in _boxes(grouped.get(role, [])):
+                for box in _boxes(grouped.get(role, []), roi):
                     role_points[role].append(
                         {
                             "frame": index,
@@ -122,9 +126,11 @@ def _motion_series(path: Path, settings: Settings, progress=None):
                         }
                     )
             if index < 5:
-                stump_boxes = _boxes(grouped.get("stumps", []))
+                stump_boxes = _boxes(grouped.get("stumps", []), roi)
                 if not stump_boxes:
                     for stump in detect_stumps(frame):
+                        if not center_in_roi(stump["x"], stump["y"], roi):
+                            continue
                         stump_boxes.append(
                             (
                                 stump["x"] - stump["w"] / 2,
@@ -138,7 +144,7 @@ def _motion_series(path: Path, settings: Settings, progress=None):
                         {"frame": index, "box": [float(box[0]), float(box[1]), float(box[2]), float(box[3])]}
                     )
             for role in role_samples:
-                for box in _boxes(grouped.get(role, []))[:2]:
+                for box in _boxes(grouped.get(role, []), roi)[:2]:
                     if len(role_samples[role]) < 8:
                         role_samples[role].append(
                             {"frame": index, "box": [float(box[0]), float(box[1]), float(box[2]), float(box[3])]}
@@ -184,7 +190,7 @@ def _motion_series(path: Path, settings: Settings, progress=None):
             if progress and total_frames and index % 30 == 0:
                 progress("Detecting players, ball and stumps", 5 + 80 * index / total_frames)
         if index == 4:
-            expanded_stumps = lock_stump_box(early_stumps, width, height).get("expanded_box")
+            expanded_stumps = roi or lock_stump_box(early_stumps, width, height).get("expanded_box")
         recent_grays[index] = gray
         recent_grays.pop(index - 9, None)
         if (
@@ -196,8 +202,8 @@ def _motion_series(path: Path, settings: Settings, progress=None):
         ):
             x1, y1, x2, y2 = (int(value) for value in expanded_stumps)
             diff = cv2.absdiff(recent_grays[index], recent_grays[index - 8])
-            roi = diff[max(0, y1) : max(0, y2), max(0, x1) : max(0, x2)]
-            if roi.size and float(roi.mean()) >= 6.0:
+            crop = diff[max(0, y1) : max(0, y2), max(0, x1) : max(0, x2)]
+            if crop.size and float(crop.mean()) >= 6.0:
                 movement_times.append(index / fps)
         index += 1
     capture.release()
@@ -452,7 +458,7 @@ def _sample_stumps(path: Path) -> list[dict]:
 
 
 @register_analyzer("footage")
-def analyze_footage(path: Path, settings: Settings, info: dict, audio: dict, progress=None) -> dict:
+def analyze_footage(path: Path, settings: Settings, info: dict, audio: dict, progress=None, roi=None) -> dict:
     from bowlinger import __version__
 
     (
@@ -468,7 +474,7 @@ def analyze_footage(path: Path, settings: Settings, info: dict, audio: dict, pro
         model_spec,
         early_stumps,
         role_samples,
-    ) = _motion_series(path, settings, progress)
+    ) = _motion_series(path, settings, progress, roi)
     if progress:
         progress("Checking the audio", 90)
     samples, sample_rate = load_audio(path) or (np.zeros(1, dtype=np.float32), 22050)
@@ -525,6 +531,8 @@ def analyze_footage(path: Path, settings: Settings, info: dict, audio: dict, pro
         if shot_name == "defence":
             shot = "defence"
         bat_seen = _bat_near(role_points["bat"], fps, contact["time_s"], box) or not model_spec.provides("bat")
+        if not bat_seen and len(track) < 4:
+            shot = "unknown"
         release_frame = None if release is None else int(round(release * fps))
         batsman_frames = [int(round(item[0] * fps)) for item in striker_boxes]
         deliveries.append(

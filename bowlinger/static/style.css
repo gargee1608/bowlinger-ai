@@ -175,6 +175,35 @@ body.train-page main {
 .audio-layout[hidden],
 .train-layout[hidden] { display: none !important; }
 
+.preview-stage {
+  position: relative;
+  width: min(100%, 420px);
+  margin: 12px auto 0;
+  background: #08110c;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.preview-stage video {
+  width: 100%;
+  max-height: 520px;
+  height: auto;
+  margin: 0;
+  display: block;
+  object-fit: contain;
+  background: #08110c;
+}
+
+.preview-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  cursor: crosshair;
+}
+
 .audio-video video,
 .train-video video {
   width: auto;

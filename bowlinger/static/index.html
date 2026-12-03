@@ -13,7 +13,7 @@
       <p class="eyebrow">Cricket video</p>
       <h1>BOWLINGER</h1>
     </div>
-    <p class="lede">Upload a clip, or paste a YouTube link. The reading runs in the background against a session id, so you can leave and open it again.</p>
+    <p class="lede">Upload a clip or paste a YouTube link, draw one detection box on the preview, then start the analysis. You can leave and open the session again.</p>
     <nav class="nav">
       <a href="/">Analyse</a>
       <a href="/admin/history">Save history</a>
@@ -30,10 +30,10 @@
         <input id="video" name="video" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.mkv,.webm,.avi" required>
         <label for="user-key">User key <span>optional — leave blank for an anonymous key</span></label>
         <input id="user-key" name="user_key" type="text" maxlength="64" autocomplete="off" placeholder="coach_1">
-        <button type="submit" id="upload-button">Start analysis</button>
+        <button type="submit" id="upload-button">Upload video</button>
         <label for="youtube-url">Or a YouTube link</label>
         <input id="youtube-url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
-        <button type="button" id="youtube-button">Analyse YouTube link</button>
+        <button type="button" id="youtube-button">Open YouTube preview</button>
         <p class="form-error" id="youtube-error" hidden></p>
         <p class="hint" id="storage-line" hidden></p>
         <p class="form-error" id="upload-error" hidden></p>
@@ -60,30 +60,26 @@
       </div>
       <p class="session-id" id="session-id"></p>
       <p class="hint" id="progress-line" hidden></p>
-      <p class="hint">Save this id. Anyone with it can open the result. This page keeps asking until the job finishes.</p>
+      <p class="hint" id="session-hint">Save this id. Anyone with it can open the result. This page keeps asking until the job finishes.</p>
       <p class="form-error" id="job-error" hidden></p>
       <button type="button" id="rerun-audio" hidden>Re-run audio</button>
       <div id="result"></div>
-      <div id="draw-panel" hidden>
-        <h2>Stumps and pitch</h2>
-        <p class="hint" id="draw-note"></p>
-        <canvas id="draw-canvas" width="478" height="850"></canvas>
-        <div class="draw-actions">
-          <button type="button" id="draw-stumps">Draw stumps</button>
-          <button type="button" id="draw-pitch">Draw pitch</button>
-          <button type="button" id="complete-area">Complete Area</button>
-          <button type="button" id="clear-pitch">Clear and Redraw</button>
-          <button type="button" id="delete-point">Delete point</button>
-          <button type="button" id="save-marks">Use these boxes</button>
-          <button type="button" id="analyse-marks">Analysis</button>
+      <div id="preview-panel" hidden>
+        <h2>Draw a Detection Box</h2>
+        <p class="hint">Drag a rectangle on the preview. Drag inside the box to move it, and drag a corner to resize it. Clear redraws it. Leave it empty to analyse the whole frame.</p>
+        <div class="preview-stage" id="preview-stage">
+          <video id="preview-video" playsinline></video>
+          <canvas id="detect-canvas"></canvas>
         </div>
-        <p class="hint" id="draw-saved" hidden></p>
-        <p class="form-error" id="draw-error" hidden></p>
+        <div class="draw-actions">
+          <button type="button" id="clear-box">Clear</button>
+          <button type="button" id="start-analysis">Start Analysis</button>
+        </div>
+        <p class="form-error" id="box-error" hidden></p>
       </div>
     </section>
   </main>
 
-  <script src="/static/pitch.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

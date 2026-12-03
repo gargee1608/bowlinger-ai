@@ -65,6 +65,7 @@ youtubeButton.addEventListener("click", async () => {
   youtubeButton.disabled = true;
   const body = new FormData();
   body.set("url", youtubeUrl.value.trim());
+  body.set("preview", "1");
   if (userKeyInput.value.trim()) body.set("user_key", userKeyInput.value.trim());
   try {
     const response = await fetch("/api/sessions/youtube", { method: "POST", body });
@@ -72,7 +73,8 @@ youtubeButton.addEventListener("click", async () => {
     if (!response.ok) throw new Error(payload.detail || "YouTube download failed");
     remember(payload);
     showSession(payload);
-    poll(payload.session_id);
+    if (payload.status === "preview") showPreview(payload);
+    else poll(payload.session_id);
   } catch (error) {
     youtubeError.hidden = false;
     youtubeError.textContent = error.message;
@@ -86,15 +88,16 @@ uploadForm.addEventListener("submit", async (event) => {
   uploadError.hidden = true;
   uploadButton.disabled = true;
   const body = new FormData(uploadForm);
+  body.set("preview", "1");
   if (!userKeyInput.value.trim()) body.delete("user_key");
   try {
     const response = await fetch("/api/sessions", { method: "POST", body });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.detail || "Upload failed");
     remember(payload);
-    keepDrawing = false;
     showSession(payload);
-    poll(payload.session_id);
+    if (payload.status === "preview") showPreview(payload);
+    else poll(payload.session_id);
   } catch (error) {
     uploadError.hidden = false;
     uploadError.textContent = error.message;
@@ -136,7 +139,8 @@ async function openSession(sessionId) {
     return;
   }
   showSession(payload);
-  if (payload.status === "queued" || payload.status === "running") poll(payload.session_id);
+  if (payload.status === "preview") showPreview(payload);
+  else if (payload.status === "queued" || payload.status === "running") poll(payload.session_id);
 }
 
 function showSession(payload) {
@@ -146,6 +150,14 @@ function showSession(payload) {
   const next = `/s/${payload.session_id}`;
   if (location.pathname !== next) history.replaceState(null, "", next);
   setStatus(payload.status);
+  const sessionHint = document.querySelector("#session-hint");
+  if (sessionHint) {
+    sessionHint.textContent = payload.status === "preview"
+      ? "Draw a detection box on the preview, or leave it empty to use the whole frame, then start analysis."
+      : "Save this id. Anyone with it can open the result. This page keeps asking until the job finishes.";
+  }
+  const previewPanel = document.querySelector("#preview-panel");
+  if (previewPanel && payload.status !== "preview") previewPanel.hidden = true;
   const progressLine = document.querySelector("#progress-line");
   if (progressLine) {
     const moving = payload.status === "running" || payload.status === "queued";
@@ -214,17 +226,9 @@ function poll(sessionId) {
 const initial = sessionFromLocation();
 if (initial) openSession(initial);
 
-let keepDrawing = false;
-
 function renderResult(result) {
   resultEl.replaceChildren();
-  if (!result) {
-    if (!keepDrawing) {
-      const panel = document.querySelector("#draw-panel");
-      if (panel) panel.hidden = true;
-    }
-    return;
-  }
+  if (!result) return;
   const video = result.video;
   if (video) {
     const table = document.createElement("table");
@@ -248,9 +252,9 @@ function renderResult(result) {
     const geometry = result.geometry;
     if (geometry && geometry.stumps) {
       const stumps = geometry.stumps;
-      rows.push(["Stump box", stumps.locked ? `${stumps.source}, fixed` : "not locked — draw one"]);
-      if (stumps.manual_required) {
-        rows.push(["Next step", "Analysis finished. Draw the stump box on the first frame. Nothing is waiting in the queue."]);
+      rows.push(["Stump box", stumps.locked ? `${stumps.source}, fixed` : "not locked"]);
+      if (geometry.detection_box) {
+        rows.push(["Detection box", geometry.detection_box.map((value) => Math.round(value)).join(", ")]);
       }
       const roles = geometry.roles || {};
       rows.push(
@@ -321,173 +325,186 @@ function renderResult(result) {
     body.append(tr);
   }
   resultEl.append(table);
-  setupDrawing(result);
 }
 
-const drawPanel = document.querySelector("#draw-panel");
-const drawNote = document.querySelector("#draw-note");
-const drawCanvas = document.querySelector("#draw-canvas");
-const drawError = document.querySelector("#draw-error");
-let drawMode = "stumps";
-let drawStart = null;
-let stumpBox = null;
-let frameImage = null;
-const pitchEditor = createPitchEditor();
-let pitchSessionId = "";
+const previewVideo = document.querySelector("#preview-video");
+const detectCanvas = document.querySelector("#detect-canvas");
+const boxError = document.querySelector("#box-error");
+let detectionBox = null;
+let boxDrag = null;
 
-document.querySelector("#draw-stumps").addEventListener("click", () => { drawMode = "stumps"; });
-document.querySelector("#draw-pitch").addEventListener("click", () => { drawMode = "pitch"; });
-document.querySelector("#complete-area").addEventListener("click", () => { pitchEditor.complete(); paintDraw(); });
-document.querySelector("#clear-pitch").addEventListener("click", () => { pitchEditor.clear(); paintDraw(); });
-document.querySelector("#delete-point").addEventListener("click", () => { pitchEditor.removeSelected(); paintDraw(); });
-document.querySelector("#save-marks").addEventListener("click", () => saveMarks(false));
-document.querySelector("#analyse-marks").addEventListener("click", () => saveMarks(true));
-
-function setupDrawing(result) {
-  const stumps = result && result.geometry && result.geometry.stumps;
-  if (!stumps || !sessionIdEl.textContent) {
-    drawPanel.hidden = true;
-    return;
+function showPreview(payload) {
+  const panel = document.querySelector("#preview-panel");
+  panel.hidden = false;
+  detectionBox = payload.detection_box ? payload.detection_box.slice() : null;
+  const nextSrc = `/api/sessions/${encodeURIComponent(payload.session_id)}/video`;
+  if (!previewVideo.src.endsWith(nextSrc)) {
+    previewVideo.src = nextSrc;
   }
-  drawPanel.hidden = false;
-  drawNote.textContent = stumps.manual_required
-    ? "The stumps were not locked in the first five frames. Draw a box on this first frame. It stays fixed for the whole clip. Click to place the pitch polygon. Complete Area closes it. A ball outside that shape is a dead ball."
-    : "The stump box is fixed. Draw only if you want to replace it. Click to place pitch points, drag a point to move it, and right-click a point to remove it.";
-  if (pitchSessionId !== sessionIdEl.textContent) {
-    pitchSessionId = sessionIdEl.textContent;
-    const saved = result.geometry && result.geometry.pitch && result.geometry.pitch.polygon;
-    pitchEditor.load(saved);
-  }
-  const image = new Image();
-  image.onload = () => {
-    frameImage = image;
-    drawCanvas.width = image.naturalWidth;
-    drawCanvas.height = image.naturalHeight;
-    paintDraw();
+  previewVideo.onloadeddata = () => {
+    fitDetectCanvas();
+    if (previewVideo.currentTime < 0.05) previewVideo.currentTime = 0.1;
   };
-  image.src = `/api/sessions/${encodeURIComponent(sessionIdEl.textContent)}/frames/0`;
 }
 
-function canvasPoint(event) {
-  const rect = drawCanvas.getBoundingClientRect();
+function videoContent() {
+  const rect = previewVideo.getBoundingClientRect();
+  const frameWidth = previewVideo.videoWidth || 1;
+  const frameHeight = previewVideo.videoHeight || 1;
+  const scale = Math.min(rect.width / frameWidth, rect.height / frameHeight);
+  const width = frameWidth * scale;
+  const height = frameHeight * scale;
   return {
-    x: (event.clientX - rect.left) * (drawCanvas.width / rect.width),
-    y: (event.clientY - rect.top) * (drawCanvas.height / rect.height),
+    left: (rect.width - width) / 2,
+    top: (rect.height - height) / 2,
+    scale,
+    frameWidth,
+    frameHeight,
+    rect,
   };
 }
 
-drawCanvas.addEventListener("pointerdown", (event) => {
-  const point = canvasPoint(event);
-  if (drawMode === "pitch") {
-    pitchEditor.pointerDown(point);
-    paintDraw();
-    return;
-  }
-  drawStart = point;
-});
-drawCanvas.addEventListener("pointermove", (event) => {
-  if (drawMode !== "pitch" || !pitchEditor.dragging) return;
-  pitchEditor.pointerMove(canvasPoint(event));
-  paintDraw();
-});
-drawCanvas.addEventListener("pointerup", (event) => {
-  if (drawMode === "pitch") {
-    pitchEditor.pointerUp();
-    return;
-  }
-  if (!drawStart) return;
-  const end = canvasPoint(event);
-  stumpBox = [drawStart.x, drawStart.y, end.x, end.y];
-  drawStart = null;
-  paintDraw();
-});
-drawCanvas.addEventListener("contextmenu", (event) => {
-  if (drawMode !== "pitch") return;
-  event.preventDefault();
-  const index = pitchEditor.hit(canvasPoint(event));
-  if (index >= 0) {
-    pitchEditor.removeAt(index);
-    paintDraw();
-  }
-});
-
-function paintDraw() {
-  const context = drawCanvas.getContext("2d");
-  context.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
-  if (frameImage) context.drawImage(frameImage, 0, 0, drawCanvas.width, drawCanvas.height);
-  pitchEditor.paint(context);
-  strokeBox(context, stumpBox, "#e0b15c");
+function fitDetectCanvas() {
+  const rect = previewVideo.getBoundingClientRect();
+  detectCanvas.width = Math.max(1, Math.round(rect.width));
+  detectCanvas.height = Math.max(1, Math.round(rect.height));
+  paintDetection();
 }
 
-function strokeBox(context, box, color) {
-  if (!box) return;
-  context.strokeStyle = color;
-  context.lineWidth = 3;
-  context.strokeRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+function eventToFrame(event) {
+  const content = videoContent();
+  const x = (event.clientX - content.rect.left - content.left) / content.scale;
+  const y = (event.clientY - content.rect.top - content.top) / content.scale;
+  return {
+    x: Math.min(content.frameWidth, Math.max(0, x)),
+    y: Math.min(content.frameHeight, Math.max(0, y)),
+  };
 }
 
-function errorText(payload, fallback) {
-  const detail = payload && payload.detail;
-  if (typeof detail === "string" && detail) return detail;
-  return fallback;
+function frameToCanvas(x, y) {
+  const content = videoContent();
+  return [content.left + x * content.scale, content.top + y * content.scale];
 }
 
-async function saveMarks(rerun) {
-  drawError.hidden = true;
-  const saved = document.querySelector("#draw-saved");
-  if (saved) saved.hidden = true;
-  const body = {};
-  if (stumpBox) body.stumps = stumpBox;
-  if (pitchEditor.points.length >= 3) {
-    pitchEditor.complete();
-    body.pitch_polygon = pitchEditor.coordinates();
-    paintDraw();
-  } else if (pitchEditor.points.length) {
-    drawError.hidden = false;
-    drawError.textContent = "Draw at least 3 points";
-    return;
-  } else if (rerun && !stumpBox) {
-    drawError.hidden = false;
-    drawError.textContent = "Draw at least 3 points";
-    return;
+function normalBox(box) {
+  return [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
+}
+
+function hitHandle(point, box) {
+  const content = videoContent();
+  const limit = 12 / content.scale;
+  const [x1, y1, x2, y2] = normalBox(box);
+  const handles = { nw: [x1, y1], ne: [x2, y1], sw: [x1, y2], se: [x2, y2] };
+  for (const [name, at] of Object.entries(handles)) {
+    if (Math.hypot(point.x - at[0], point.y - at[1]) <= limit) return name;
   }
-  const button = document.querySelector(rerun ? "#analyse-marks" : "#save-marks");
-  if (button) button.disabled = true;
-  if (rerun) {
-    keepDrawing = true;
-    setStatus("running");
-    const progressLine = document.querySelector("#progress-line");
-    if (progressLine) {
-      progressLine.hidden = false;
-      progressLine.textContent = "Starting analysis… — 0%";
+  return "";
+}
+
+function insideBox(point, box) {
+  const [x1, y1, x2, y2] = normalBox(box);
+  return point.x >= x1 && point.x <= x2 && point.y >= y1 && point.y <= y2;
+}
+
+function paintDetection() {
+  const context = detectCanvas.getContext("2d");
+  context.clearRect(0, 0, detectCanvas.width, detectCanvas.height);
+  if (!detectionBox || !previewVideo.videoWidth) return;
+  const [x1, y1, x2, y2] = normalBox(detectionBox);
+  const [cx1, cy1] = frameToCanvas(x1, y1);
+  const [cx2, cy2] = frameToCanvas(x2, y2);
+  context.fillStyle = "rgba(224, 177, 92, 0.28)";
+  context.fillRect(cx1, cy1, cx2 - cx1, cy2 - cy1);
+  context.strokeStyle = "#e0b15c";
+  context.lineWidth = 2;
+  context.strokeRect(cx1, cy1, cx2 - cx1, cy2 - cy1);
+  context.fillStyle = "#f3efe2";
+  for (const [x, y] of [[cx1, cy1], [cx2, cy1], [cx1, cy2], [cx2, cy2]]) {
+    context.fillRect(x - 5, y - 5, 10, 10);
+  }
+}
+
+detectCanvas.addEventListener("pointerdown", (event) => {
+  if (!previewVideo.videoWidth) return;
+  const point = eventToFrame(event);
+  detectCanvas.setPointerCapture(event.pointerId);
+  if (detectionBox) {
+    const handle = hitHandle(point, detectionBox);
+    if (handle) {
+      boxDrag = { mode: "resize", handle, box: detectionBox.slice() };
+      return;
     }
-    resultEl.replaceChildren();
+    if (insideBox(point, detectionBox)) {
+      boxDrag = { mode: "move", x: point.x, y: point.y, box: detectionBox.slice() };
+      return;
+    }
   }
-  const path = rerun ? "analyse" : "marks";
+  boxDrag = { mode: "new", x: point.x, y: point.y };
+  detectionBox = [point.x, point.y, point.x, point.y];
+  paintDetection();
+});
+
+detectCanvas.addEventListener("pointermove", (event) => {
+  if (!boxDrag) return;
+  const point = eventToFrame(event);
+  if (boxDrag.mode === "new") {
+    detectionBox = [boxDrag.x, boxDrag.y, point.x, point.y];
+  } else if (boxDrag.mode === "move") {
+    const dx = point.x - boxDrag.x;
+    const dy = point.y - boxDrag.y;
+    detectionBox = boxDrag.box.map((value, index) => value + (index % 2 === 0 ? dx : dy));
+  } else {
+    const [x1, y1, x2, y2] = boxDrag.box;
+    const next = { nw: [point.x, point.y, x2, y2], ne: [x1, point.y, point.x, y2], sw: [point.x, y1, x2, point.y], se: [x1, y1, point.x, point.y] };
+    detectionBox = next[boxDrag.handle];
+  }
+  paintDetection();
+});
+
+detectCanvas.addEventListener("pointerup", () => {
+  if (detectionBox) detectionBox = normalBox(detectionBox);
+  boxDrag = null;
+  paintDetection();
+});
+
+window.addEventListener("resize", () => {
+  if (!document.querySelector("#preview-panel").hidden) fitDetectCanvas();
+});
+
+document.querySelector("#clear-box").addEventListener("click", () => {
+  detectionBox = null;
+  paintDetection();
+});
+
+document.querySelector("#start-analysis").addEventListener("click", async () => {
+  boxError.hidden = true;
+  const button = document.querySelector("#start-analysis");
+  button.disabled = true;
+  const body = {};
+  if (detectionBox && Math.hypot(detectionBox[2] - detectionBox[0], detectionBox[3] - detectionBox[1]) > 4) {
+    body.detection_box = detectionBox.map((value) => Math.round(value * 100) / 100);
+  }
+  setStatus("running");
+  const progressLine = document.querySelector("#progress-line");
+  if (progressLine) {
+    progressLine.hidden = false;
+    progressLine.textContent = "Starting analysis… — 0%";
+  }
   try {
-    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionIdEl.textContent)}/${path}`, {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionIdEl.textContent)}/analyse`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(errorText(payload, rerun ? "Could not start analysis" : "Could not save the boxes"));
+    if (!response.ok) throw new Error((payload && payload.detail) || "Could not start analysis");
     showSession(payload);
-    if (rerun) {
-      if (payload.status === "completed" || payload.status === "failed") return;
-      poll(payload.session_id);
-      return;
-    }
-    if (saved) {
-      saved.hidden = false;
-      saved.textContent = body.pitch_polygon
-        ? "Saved the stump box and pitch area."
-        : "Saved the stump box.";
-    }
+    if (payload.status !== "completed" && payload.status !== "failed") poll(payload.session_id);
   } catch (error) {
-    drawError.hidden = false;
-    drawError.textContent = error.message || "Could not start analysis";
+    boxError.hidden = false;
+    boxError.textContent = error.message || "Could not start analysis";
   } finally {
-    if (button) button.disabled = false;
+    button.disabled = false;
   }
-}
+});
+

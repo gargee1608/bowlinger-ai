@@ -190,7 +190,15 @@ def _cluster(points: list[dict], radius: float) -> list[dict]:
     return clusters
 
 
-def scan_video(path: Path) -> dict:
+def _inside_roi(point: dict, roi: list[float] | None) -> bool:
+    if roi is None:
+        return True
+    from bowlinger.pipeline.areas import center_in_roi
+
+    return center_in_roi(point["x"], point["y"], roi)
+
+
+def scan_video(path: Path, roi: list[float] | None = None) -> dict:
     balls: list[dict] = []
     stump_points: list[dict] = []
     people: list[dict] = []
@@ -199,13 +207,15 @@ def scan_video(path: Path) -> dict:
     for index, frame in iter_frames(path):
         frame_count = index + 1
         for ball in detect_balls(frame):
+            if not _inside_roi(ball, roi):
+                continue
             ball["frame"] = index
             ball["lofted"] = shadow_below(frame, ball["x"], ball["y"], ball["r"])
             balls.append(ball)
         if index % 2 == 0:
-            stump_points.extend(detect_stumps(frame))
-            people.extend(detect_batsmen(frame))
-            bats.extend(detect_bats(frame))
+            stump_points.extend(point for point in detect_stumps(frame) if _inside_roi(point, roi))
+            people.extend(point for point in detect_batsmen(frame) if _inside_roi(point, roi))
+            bats.extend(point for point in detect_bats(frame) if _inside_roi(point, roi))
     return {
         "frame_count": frame_count,
         "balls": balls,

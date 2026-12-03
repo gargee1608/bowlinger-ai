@@ -378,7 +378,7 @@ def test_pitch_polygon_is_saved_and_loaded(settings, tmp_path):
     polygon = [[10, 10], [220, 15], [200, 90], [40, 120], [12, 70]]
     with TestClient(create_app(settings)) as client:
         home = client.get("/")
-        assert b"Complete Area" in home.content and b"Analysis" in home.content
+        assert b"Draw a Detection Box" in home.content and b"Start Analysis" in home.content
         train = client.get("/train")
         assert b"Draw pitch area" in train.content and b"Complete Area" in train.content
         with clip.open("rb") as handle:
@@ -459,3 +459,33 @@ def test_analyse_button_reruns_and_reports_progress(settings, tmp_path):
             assert running["result"]["geometry"]["pitch"]["fixed"] is True
     finally:
         app.state.queue.stop()
+
+
+def test_detection_box_is_optional_and_clips_the_frame(settings, tmp_path):
+    clip = tmp_path / "bowl.mp4"
+    write_clip(clip, ClipSpec(shot="defence", hold_frames=0, pre_frames=4, post_frames=2))
+    with TestClient(create_app(settings)) as client:
+        with clip.open("rb") as handle:
+            uploaded = client.post(
+                "/api/sessions",
+                files={"video": ("bowl.mp4", handle, "video/mp4")},
+                data={"user_key": "coach_1", "preview": "1"},
+            )
+        body = uploaded.json()
+        assert body["status"] == "preview"
+        assert body["result"] is None
+        session_id = body["session_id"]
+        full = client.post(f"/api/sessions/{session_id}/analyse", json={})
+        assert full.status_code == 200
+        assert full.json()["status"] == "completed"
+        assert full.json()["result"]["deliveries"]
+        corner = client.post(
+            f"/api/sessions/{session_id}/analyse",
+            json={"detection_box": [0, 0, 24, 24]},
+        )
+        clipped = corner.json()
+        assert clipped["status"] == "completed"
+        assert clipped["detection_box"] == [0.0, 0.0, 24.0, 24.0]
+        assert clipped["result"]["geometry"]["detection_box"] == [0.0, 0.0, 24.0, 24.0]
+        assert clipped["result"]["deliveries"] == []
+        assert clipped["result"]["geometry"]["stumps"]["manual_required"] is False
